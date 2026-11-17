@@ -340,7 +340,7 @@ function setupNode(node) {
     statusEl.style.cssText = "font-size:11px;min-height:14px;white-space:pre-wrap;word-break:break-word";
 
     const listEl = document.createElement("div");
-    listEl.style.cssText = `display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:${LIST_MAX_HEIGHT}px`;
+    listEl.style.cssText = `display:flex;flex-direction:column;gap:0;overflow-y:auto;max-height:${LIST_MAX_HEIGHT}px`;
 
     wrap.append(bar1, bar2, statusEl, listEl);
 
@@ -520,10 +520,43 @@ function setupNode(node) {
         return card;
     }
 
+    // ブロックの間（と先頭）に置く挿入帯。普段は縦に場所を取らず（高さ0・隣のカードに少し
+    // 重なる当たり判定だけ）、マウスを乗せると太線が出て、押すとその位置に空ブロックを挿入する。
+    function makeGap(first) {
+        const gap = document.createElement("div");
+        gap.title = "クリックでここにブロックを挿入";
+        gap.style.cssText = [
+            "position:relative", "z-index:1", "cursor:pointer", "flex:none",
+            "height:0", "margin:0", `padding:${first ? "2px" : "3px"} 0`,
+            "box-sizing:content-box",
+        ].join(";");
+        const line = document.createElement("div");
+        line.style.cssText = "height:2px;margin-top:-1px;border-radius:2px;background:transparent;transition:background .08s,height .08s";
+        gap.appendChild(line);
+        const on = () => { line.style.background = "#6bb36b"; line.style.height = "5px"; line.style.marginTop = "-2px"; };
+        const off = () => { line.style.background = "transparent"; line.style.height = "2px"; line.style.marginTop = "-1px"; };
+        gap.addEventListener("mouseenter", on);
+        gap.addEventListener("mouseleave", off);
+        gap.addEventListener("click", () => {
+            // 直後のカードの位置に挿入する（描画のたびに作り直すので、位置は押した時点で調べる）。
+            const next = gap.nextElementSibling;
+            const idx = next ? state.blocks.findIndex((x) => x.id === next.dataset.id) : state.blocks.length;
+            const nb = newBlock();
+            state.blocks.splice(idx < 0 ? state.blocks.length : idx, 0, nb);
+            status("");
+            renderAll();
+            changed();
+            cards.get(nb.id)?.querySelector("textarea")?.focus();
+            cards.get(nb.id)?.scrollIntoView({ block: "nearest" });
+        });
+        return gap;
+    }
+
     function renderAll() {
         cards.clear();
         listEl.replaceChildren();
-        for (const b of state.blocks) {
+        for (const [i, b] of state.blocks.entries()) {
+            listEl.appendChild(makeGap(i === 0));
             const c = makeCard(b);
             cards.set(b.id, c);
             listEl.appendChild(c);
