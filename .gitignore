@@ -1,2 +1,4 @@
 __pycache__/
 *.py[cod]
+# DeepL の API キー（置いたらコミットされないように）
+deepl_api_key.txt

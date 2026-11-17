@@ -27,6 +27,43 @@ Restart ComfyUI. The node appears under **Add Node → utils/text → JP → EN 
 
 The node never runs during Queue Prompt — translation only happens when you click the button.
 
+## JP/EN Block Translator（ブロック翻訳ノード）
+
+**Add Node → utils/text → JP/EN Block Translator**。長いプロンプトを「ブロック」に分け、
+ブロックごとに日本語（JA）と英語（EN）を両方持つ。翻訳で元の日本語を失わないためのノード。
+
+- ブロックは **JA+EN / EN専用 / JA専用** の3種類。EN専用は定型文や直接書いた英語用
+- ブロックごとに **JA→EN** / **EN→JA**（逆翻訳）。上書きされる側は1世代だけ `↶` で戻せる
+- **JA表示 / EN表示**で全体を切り替える。JA表示中、EN専用ブロックは薄い青で英文のまま出る
+- **＋ブロック**：テキストを選択していればその範囲が新ブロックになる（前／選択／後の最大3分割）。
+  選択なしなら空ブロックを追加。**JA と EN の両方があるブロックは分割しない**
+  （どこで切れば対応するか決まらないため）。EN専用の長文を貼って部分選択 → ＋ブロック → EN→JA が基本の流れ
+- **全て翻訳**：JA があり、EN が無い／JA だけ変更されたブロックを順に翻訳。手で EN を直したものは飛ばす
+- 状態バッジ：`✓同期` `JA変更済み` `EN変更済み` `⚠両方変更あり` など
+- `<Picture 1>` `[Shot 1]` のような括弧トークンは翻訳前に退避して戻す（訳文から欠けたら警告）
+- ブロックの区切り（改行／空行／スペース／なし）をブロックごとに持つ。出力は EN を区切りで連結したもの
+- **履歴**：翻訳のたびに `user/jp_translator/history.jsonl` へ追記（最新3000件を超えたら古いものから自動削除）。
+  ノードの「履歴」ボタンで検索・コピー・ブロックとして復元・全削除ができる
+
+### 保存と実行キャッシュ
+
+ブロック構造は `node.properties` に保存される（ワークフローには残るが API prompt には載らない）。
+実行時にバックエンドへ渡るのは連結済みの `english_text` だけなので、**JA を直したり逆翻訳したりしても
+下流は再実行されない**。EN が変わったときだけ再実行される。
+
+### エンジンと API キー
+
+- 既定は DeepL。**無料枠が尽きる（HTTP 456）と、そのノードのエンジンを Google に切り替えて**
+  同じブロックを再試行する。DeepL への復帰は手動（エンジン欄で選び直す）
+- Google は POST を使う（GET だと長文が HTTP 400）。3600 文字まで実測済み、上限は 4500 文字で止める
+- DeepL キーは **ワークフローに入れない**。次の順に探す:
+  1. 環境変数 `DEEPL_API_KEY`
+  2. このフォルダの `deepl_api_key.txt`（1行目。`.gitignore` 済み）
+- **RunPod**: Pod テンプレートの環境変数 `DEEPL_API_KEY` に、RunPod Secrets の参照
+  （`{{ RUNPOD_SECRET_名前 }}`）を設定する
+- DeepL の呼び出しは、キーが無い環境で書いたため**実通信は未検証**（リクエスト形式は公式ドキュメント準拠）。
+  最初に1回、DeepL で翻訳して括弧トークンが残るか確認すること
+
 ## Notes
 
 - Uses `translate.googleapis.com` (the same endpoint the Google Translate page calls internally)
