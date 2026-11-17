@@ -65,7 +65,17 @@ def get_deepl_key() -> str:
 # 翻訳エンジンは [Shot 1] → [ショット 1] のように中身を訳してしまうので、
 # 翻訳の前に退避して、後で戻す。
 
-_TOKEN_RE = re.compile(r"<[^<>\n]{1,60}>|\[[^\[\]\n]{1,60}\]")
+# 左から順に試すので、長いものを先に置く。
+#   1. <d>…</d>      セリフ。**中身ごと**訳さずに残す（[Japanese] タグも日本語の台詞もそのまま）
+#   2. (S1) (S2)…    話者番号。番号は可変だが訳す必要は無く、位置だけ保ちたい
+#   3. <…> / […]     変数（<Picture 1> [Shot 1] など）
+# 検証（_missing_tokens）も同じ正規表現を使うので、セリフが欠けたり書き換わったら警告が出る。
+_TOKEN_RE = re.compile(
+    r"<d>[\s\S]*?</d>"
+    r"|\(S\d+\)"
+    r"|<[^<>\n]{1,60}>"
+    r"|\[[^\[\]\n]{1,60}\]"
+)
 
 
 def _protect(text: str):
@@ -317,6 +327,11 @@ def translate(text: str, src: str, tgt: str, engine: str) -> Result:
         out = run_google()
     else:
         raise TranslateError(f"未対応のエンジンです: {engine}")
+
+    # 翻訳エンジンは退避したトークンの前後に空白を足すことがある。原文が `</d>彼女は…` のように
+    # 詰めて書かれているなら、`</d>` の直後の空白だけ詰め直す（`<d>` の前は触らない）。
+    if not re.search(r"</d>[ \t]", text):
+        out = re.sub(r"</d>[ \t]+", "</d>", out)
 
     missing = _missing_tokens(tokens, out)
     if missing:
