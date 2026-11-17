@@ -227,21 +227,42 @@ def _deepl_endpoint(key: str) -> str:
     return f"https://{host}/v2/translate"
 
 
+def _deepl_surrogate(i: int, tok: str) -> str:
+    """DeepL に実際に渡すトークンの中身。
+
+    `<d>…</d>`（セリフ）は**中身を渡してはいけない**。`ignore_tags` で包んでも、DeepL は
+    中身の `。` で文を切って台詞を訳し、**訳文をタグの後ろに付け足す**ことが実測で分かった
+    （`<d>…</d>"W-what is this?!" She closes…`）。そこで日本語を含まない英数字の代役に
+    差し替えて渡し、訳文を受け取ってから元に戻す。
+    それ以外（`<Subject 1>` `[Shot 1]` など）は中身を渡す方が良い。空タグにすると、DeepL が
+    主語の位置を見失って代名詞（she）を足してしまう。"""
+    if tok.startswith("<d>"):
+        return f"<d>XQD{i}X</d>"
+    return tok
+
+
 def _deepl_xml_wrap(protected: str, tokens: list[str]) -> str:
     """本文を XML として渡す。トークンは <x>…</x> で包み、ignore_tags で「訳さない」と指定する。"""
     out = []
     for part in re.split(r"(\0\d+\0)", protected):
         m = re.fullmatch(r"\0(\d+)\0", part)
         if m:
-            out.append("<x>" + html.escape(tokens[int(m.group(1))], quote=False) + "</x>")
+            i = int(m.group(1))
+            out.append("<x>" + html.escape(_deepl_surrogate(i, tokens[i]), quote=False) + "</x>")
         else:
             out.append(html.escape(part, quote=False))
     return "".join(out)
 
 
-def _deepl_xml_unwrap(text: str) -> str:
+def _deepl_xml_unwrap(text: str, tokens: list[str]) -> str:
     text = re.sub(r"</?x\s*/?>", "", text)
-    return html.unescape(text)
+    text = html.unescape(text)
+    # 代役を元のトークン（セリフの中身つき）に戻す
+    return re.sub(
+        r"<d>XQD(\d+)X</d>",
+        lambda m: tokens[int(m.group(1))] if int(m.group(1)) < len(tokens) else m.group(0),
+        text,
+    )
 
 
 def _deepl(text: str, src: str, tgt: str, key: str) -> str:
@@ -306,7 +327,7 @@ def translate(text: str, src: str, tgt: str, engine: str) -> Result:
         return _google_restore(_google(marked, src, tgt), tokens)
 
     def run_deepl(key: str) -> str:
-        return _deepl_xml_unwrap(_deepl(_deepl_xml_wrap(protected, tokens), src, tgt, key))
+        return _deepl_xml_unwrap(_deepl(_deepl_xml_wrap(protected, tokens), src, tgt, key), tokens)
 
     if engine == "deepl":
         key = get_deepl_key()

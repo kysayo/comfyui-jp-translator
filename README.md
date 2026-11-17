@@ -64,8 +64,12 @@ The node never runs during Queue Prompt — translation only happens when you cl
   2. このフォルダの `deepl_api_key.txt`（1行目。`.gitignore` 済み）
 - **RunPod**: Pod テンプレートの環境変数 `DEEPL_API_KEY` に、RunPod Secrets の参照
   （`{{ RUNPOD_SECRET_名前 }}`）を設定する
-- DeepL の呼び出しは、キーが無い環境で書いたため**実通信は未検証**（リクエスト形式は公式ドキュメント準拠）。
-  最初に1回、DeepL で翻訳して括弧トークンが残るか確認すること
+- DeepL は括弧トークンを `<x>…</x>`（`tag_handling=xml` + `ignore_tags`）で包んで渡す。
+  **ただしセリフ `<d>…</d>` だけは中身を渡さない**。`ignore_tags` で包んでも、DeepL は中身の `。` で
+  文を切って台詞を訳し、訳文をタグの後ろに付け足す（実測）。そのため日本語を含まない英数字の
+  代役（`<d>XQD3X</d>`）に差し替えて渡し、訳文を受け取ってから元に戻している。
+  変数（`<Subject 1>` など）を空タグ `<x id="1"/>` にする案は、DeepL が主語の位置を見失って
+  代名詞（she）を足すので不採用
 
 ## Notes
 
