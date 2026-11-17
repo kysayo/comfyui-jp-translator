@@ -344,6 +344,39 @@ function setupNode(node) {
 
     wrap.append(bar1, bar2, statusEl, listEl);
 
+    // ── ホイール操作 ──
+    // DOM ウィジェットはキャンバスの上に重なっているので、何もしないとホイールがキャンバスに届かず、
+    // スクロールバーの無い所では何も起きない（ブラウザ拡大率でしか戻れなくなる）。
+    // ComfyUI 本体の複数行テキスト欄と同じ方針にする:
+    //   スクロールできる欄（テキスト欄・ブロック一覧）の上では、その欄をスクロールする。
+    //   それ以外では、キャンバスのズーム/パンに回す。
+    const TRACKPAD_THRESHOLD = 50; // 本体のトラックパッド判定と同じ値
+    const canScrollY = (el) => {
+        if (el.scrollHeight <= el.clientHeight) return false;
+        const oy = getComputedStyle(el).overflowY;
+        return oy === "auto" || oy === "scroll";
+    };
+    wrap.addEventListener("wheel", (e) => {
+        const forward = () => {
+            e.preventDefault();
+            e.stopPropagation();
+            app.canvas?.processMouseWheel(e);
+        };
+        if (e.ctrlKey) return forward(); // ピンチズーム（ブラウザ拡大を防ぐ）
+        const gestures = app.ui?.settings?.getSettingValue?.("LiteGraph.Pointer.TrackpadGestures");
+        if (gestures && (Math.abs(e.deltaX) > 0 || Math.abs(e.deltaY) < TRACKPAD_THRESHOLD)) return forward();
+        if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return forward(); // 横方向は欄に横スクロールが無い
+        // 縦方向: カーソル位置から外へたどり、最初にスクロールできる欄に任せる。
+        for (let el = e.target; el && el !== wrap.parentElement; el = el.parentElement) {
+            if (el instanceof HTMLElement && canScrollY(el)) {
+                e.stopPropagation(); // 欄のスクロールはそのまま。キャンバスのズームは起こさない
+                return;
+            }
+            if (el === wrap) break;
+        }
+        forward();
+    }, { passive: false });
+
     // ── ウィジェット登録 ──
     let minHeight = 200;
     const dom = node.addDOMWidget("jpb_ui", "jpb_ui", wrap, {
