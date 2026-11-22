@@ -265,17 +265,18 @@ def _deepl_xml_unwrap(text: str, tokens: list[str]) -> str:
     )
 
 
-def _deepl(text: str, src: str, tgt: str, key: str) -> str:
-    body = json.dumps(
-        {
-            "text": [text],
-            "source_lang": _DEEPL_SRC[src],
-            "target_lang": _DEEPL_TGT[tgt],
-            "tag_handling": "xml",
-            "ignore_tags": ["x"],
-            "outline_detection": False,
-        }
-    ).encode("utf-8")
+def _deepl(texts: list[str], src: str, tgt: str, key: str, context: str = "") -> list[str]:
+    payload = {
+        "text": texts,
+        "source_lang": _DEEPL_SRC[src],
+        "target_lang": _DEEPL_TGT[tgt],
+        "tag_handling": "xml",
+        "ignore_tags": ["x"],
+        "outline_detection": False,
+    }
+    if context:
+        payload["context"] = context  # 訳さず、課金もされない。行ごとに送るので前後の文脈をここで渡す
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         _deepl_endpoint(key),
         data=body,
@@ -294,12 +295,45 @@ def _deepl(text: str, src: str, tgt: str, key: str) -> str:
             raise TranslateError("DeepL の API キーが無効です（HTTP 403）。") from e
         raise
     try:
-        out = json.loads(raw)["translations"][0]["text"]
+        out = [t["text"] for t in json.loads(raw)["translations"]]
     except (ValueError, KeyError, IndexError, TypeError) as e:
         raise TranslateError(f"DeepL の応答を解析できませんでした: {e}") from e
-    if not out:
-        raise TranslateError("DeepL の翻訳結果が空でした。")
+    if len(out) != len(texts):
+        raise TranslateError("DeepL の応答の件数が送った行数と合いません。")
     return out
+
+
+# DeepL に 1 回で送れる text の数
+_DEEPL_MAX_TEXTS = 50
+_JA_RE = re.compile(r"[぀-ヿ㐀-鿿豈-﫿ｦ-ﾟ]")  # かな・漢字・半角カナ
+
+
+def _needs_translation(protected_line: str, src: str) -> bool:
+    """トークン（印）を除いた本文に、訳すべき文字があるか。"""
+    body = re.sub(r"\0\d+\0", "", protected_line)
+    return bool(_JA_RE.search(body)) if src == "ja" else bool(re.search(r"[A-Za-z]", body))
+
+
+def _deepl_lines(protected: str, tokens: list[str], src: str, tgt: str, key: str, context: str) -> str:
+    """1 行ずつ別の text として送り、訳す必要のない行は送らずにそのまま残す。
+
+    ブロック全体を 1 つの text で送ると、DeepL は `<Subject 1>: …` が並ぶ行を「箇条書き」とみなして
+    書き換えることが実測で分かった：行末の `.` を `;` に変える、ignore_tags の直後（`<Subject 2>` と `:` の間）
+    に改行を足す（こちらは毎回ではない）。英語だけの行まで書き換わるので、行単位にして構造に触らせない。
+    印は改行をまたがないので、印を入れた後の本文を改行で分けてよい（<d>…</d> が複数行でも 1 つの印）。"""
+    lines = protected.split("\n")
+    jobs = []  # (行番号, 先頭の空白, 本文, 末尾の空白)
+    for i, line in enumerate(lines):
+        if _needs_translation(line, src):
+            m = re.fullmatch(r"(\s*)(.*?)(\s*)", line, flags=re.S)
+            jobs.append((i, m.group(1), m.group(2), m.group(3)))
+    for start in range(0, len(jobs), _DEEPL_MAX_TEXTS):
+        chunk = jobs[start:start + _DEEPL_MAX_TEXTS]
+        outs = _deepl([_deepl_xml_wrap(core, tokens) for _, _, core, _ in chunk], src, tgt, key, context)
+        for (i, lead, _, trail), out in zip(chunk, outs):
+            lines[i] = lead + _deepl_xml_unwrap(out.strip(), tokens) + trail
+    # 訳さなかった行は印のままなので、元のトークンに戻す（XML の解除は訳した行だけ。原文の & などは触らない）
+    return re.sub(r"\0(\d+)\0", lambda m: tokens[int(m.group(1))], "\n".join(lines))
 
 
 # ── 入口 ────────────────────────────────────────────────────────────────────
@@ -327,7 +361,7 @@ def translate(text: str, src: str, tgt: str, engine: str) -> Result:
         return _google_restore(_google(marked, src, tgt), tokens)
 
     def run_deepl(key: str) -> str:
-        return _deepl_xml_unwrap(_deepl(_deepl_xml_wrap(protected, tokens), src, tgt, key), tokens)
+        return _deepl_lines(protected, tokens, src, tgt, key, context=text)
 
     if engine == "deepl":
         key = get_deepl_key()

@@ -70,6 +70,10 @@ The node never runs during Queue Prompt — translation only happens when you cl
   代役（`<d>XQD3X</d>`）に差し替えて渡し、訳文を受け取ってから元に戻している。
   変数（`<Subject 1>` など）を空タグ `<x id="1"/>` にする案は、DeepL が主語の位置を見失って
   代名詞（she）を足すので不採用
+- DeepL へは **1 行ずつ別の text として送り**、日本語を含まない行（ja→en のとき）は送らずにそのまま残す。
+  ブロック全体を 1 つの text で送ると、`<Subject 1>: …` が並ぶ行を DeepL が箇条書きとみなし、
+  行末の `.` を `;` に変えたり、`<Subject 2>` と `:` の間に改行を足したりした（実測。改行は毎回ではない）。
+  前後の文脈はブロック全体を `context`（訳されず、課金もされない）として渡している
 
 ## Notes
 
