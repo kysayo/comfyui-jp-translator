@@ -2,7 +2,8 @@ import { app } from "../../scripts/app.js";
 
 // ===== JP/EN Block Translator の UI =====
 // データモデル: node.properties.jpb = { v, engine, view, blocks: [...] }
-//   block = { id, ja, en, sep, jaH, enH, undo }
+//   block = { id, on, ja, en, sep, jaH, enH, undo }
+//   - on      : false なら出力に含めない（翻訳や編集はできる）
 //   - ja / en : 各言語のテキスト（片方だけのブロックもある）
 //   - sep     : このブロックの後ろに付ける区切り（連結時に使う）
 //   - jaH/enH : 最後に翻訳で同期した時点のハッシュ（変更検出用。未同期は null）
@@ -32,7 +33,7 @@ function hashStr(s) {
 }
 
 function newBlock(p = {}) {
-    return { id: uid(), ja: "", en: "", sep: "\n", jaH: null, enH: null, undo: null, ...p };
+    return { id: uid(), on: true, ja: "", en: "", sep: "\n", jaH: null, enH: null, undo: null, ...p };
 }
 
 function normalizeState(raw) {
@@ -43,6 +44,7 @@ function normalizeState(raw) {
         if (Array.isArray(raw.blocks)) {
             st.blocks = raw.blocks.map((b) => newBlock({
                 id: typeof b.id === "string" ? b.id : uid(),
+                on: b.on !== false, // 項目が無い保存データは有効扱い
                 ja: typeof b.ja === "string" ? b.ja : "",
                 en: typeof b.en === "string" ? b.en : "",
                 sep: typeof b.sep === "string" ? b.sep : "\n",
@@ -104,7 +106,7 @@ function splitBySelection(b, field, text, s, e) {
     } else {
         pieces.push({ body: core, sep: trail + afterFull + b.sep });
     }
-    const blocks = pieces.map((p) => newBlock({ [field]: p.body, sep: p.sep }));
+    const blocks = pieces.map((p) => newBlock({ on: b.on, [field]: p.body, sep: p.sep }));
     const coreIndex = body1 ? 1 : 0;
     return { blocks, coreIndex };
 }
@@ -407,7 +409,7 @@ function setupNode(node) {
     }
 
     function computeEnglish() {
-        const parts = state.blocks.filter((b) => b.en.trim() !== "");
+        const parts = state.blocks.filter((b) => b.on && b.en.trim() !== "");
         return parts.map((b, i) => b.en + (i < parts.length - 1 ? b.sep : "")).join("");
     }
 
@@ -467,6 +469,9 @@ function setupNode(node) {
         const isBusy = busy.has(b.id);
         setBtnEnabled(card.querySelector("[data-role=ja2en]"), !isBusy && b.ja.trim() !== "");
         setBtnEnabled(card.querySelector("[data-role=en2ja]"), !isBusy && b.en.trim() !== "");
+        // 無効なブロックは本文を薄くして、出力されないことを見分けられるようにする。
+        card.querySelector("textarea").style.opacity = b.on ? "1" : "0.45";
+        card.style.borderStyle = b.on ? "solid" : "dashed";
         const wc = card.querySelector("[data-role=wc]");
         const words = countWords(b.en);
         wc.textContent = words ? `${words}\nwords` : "";
@@ -485,6 +490,16 @@ function setupNode(node) {
         const badge = document.createElement("span");
         badge.dataset.role = "badge";
         badge.style.cssText = "font-size:10px;border:1px solid;border-radius:8px;padding:0 6px";
+        const onBox = document.createElement("input");
+        onBox.type = "checkbox";
+        onBox.checked = b.on;
+        onBox.title = "チェックを外すと、このブロックの英語は出力されません（翻訳や編集はできます）";
+        onBox.style.cssText = "margin:0 2px 0 0;cursor:pointer";
+        onBox.addEventListener("change", () => {
+            b.on = onBox.checked;
+            paintCardMeta(card, b);
+            changed();
+        });
         const sepSel = document.createElement("select");
         sepSel.title = "このブロックの後ろの区切り";
         sepSel.style.cssText = "background:#2b2b2b;color:#aaa;border:1px solid #444;border-radius:3px;font-size:10px;padding:1px";
@@ -507,7 +522,7 @@ function setupNode(node) {
         const up = mkBtn("↑", "上へ", () => moveBlock(b, -1));
         const down = mkBtn("↓", "下へ", () => moveBlock(b, 1));
         const del = mkBtn("✕", "ブロックを削除", () => deleteBlock(b));
-        head.append(badge, sepSel, sp, ja2en, en2ja, undo, up, down, del);
+        head.append(onBox, badge, sepSel, sp, ja2en, en2ja, undo, up, down, del);
 
         const field = boundField(b, state.view);
         const ta = document.createElement("textarea");
