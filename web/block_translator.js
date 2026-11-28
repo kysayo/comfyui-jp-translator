@@ -2,7 +2,8 @@ import { app } from "../../scripts/app.js";
 
 // ===== JP/EN Block Translator の UI =====
 // データモデル: node.properties.jpb = { v, engine, view, blocks: [...] }
-//   block = { id, on, ja, en, sep, jaH, enH, undo }
+//   block = { id, on, name, ja, en, sep, jaH, enH, undo }
+//   - name    : 見分けるための名前（出力には含めない）
 //   - on      : false なら出力に含めない（翻訳や編集はできる）
 //   - ja / en : 各言語のテキスト（片方だけのブロックもある）
 //   - sep     : このブロックの後ろに付ける区切り（連結時に使う）
@@ -33,7 +34,7 @@ function hashStr(s) {
 }
 
 function newBlock(p = {}) {
-    return { id: uid(), on: true, ja: "", en: "", sep: "\n", jaH: null, enH: null, undo: null, ...p };
+    return { id: uid(), on: true, name: "", ja: "", en: "", sep: "\n", jaH: null, enH: null, undo: null, ...p };
 }
 
 function normalizeState(raw) {
@@ -45,6 +46,7 @@ function normalizeState(raw) {
             st.blocks = raw.blocks.map((b) => newBlock({
                 id: typeof b.id === "string" ? b.id : uid(),
                 on: b.on !== false, // 項目が無い保存データは有効扱い
+                name: typeof b.name === "string" ? b.name : "",
                 ja: typeof b.ja === "string" ? b.ja : "",
                 en: typeof b.en === "string" ? b.en : "",
                 sep: typeof b.sep === "string" ? b.sep : "\n",
@@ -107,6 +109,7 @@ function splitBySelection(b, field, text, s, e) {
         pieces.push({ body: core, sep: trail + afterFull + b.sep });
     }
     const blocks = pieces.map((p) => newBlock({ on: b.on, [field]: p.body, sep: p.sep }));
+    blocks[0].name = b.name; // 名前は先頭に残るブロックが引き継ぐ
     const coreIndex = body1 ? 1 : 0;
     return { blocks, coreIndex };
 }
@@ -480,6 +483,47 @@ function setupNode(node) {
         setBtnEnabled(undo, !isBusy);
     }
 
+    // ブロックの名前。未入力なら鉛筆だけ、入力済みなら名前そのものを出し、押すと編集できる。
+    // 見分けるためだけの情報で、出力（english_text）には含めない。
+    function makeName(b) {
+        const view = document.createElement("span");
+        view.textContent = b.name || "✎";
+        view.title = b.name ? "クリックで名前を変更" : "ブロックに名前を付ける";
+        view.style.cssText = [
+            "cursor:pointer", "font-size:11px", "padding:0 4px",
+            // 長い名前も省略せず全部見せる（区切りのプルダウンは右、入り切らなければ次の行へ）
+            "white-space:pre-wrap", "word-break:break-word", "min-width:0",
+            b.name ? "color:#e0d8b0;font-weight:bold" : "color:#888",
+        ].join(";");
+        view.addEventListener("click", () => {
+            const input = document.createElement("input");
+            input.value = b.name;
+            input.placeholder = "ブロック名";
+            input.style.cssText = "flex:1;min-width:140px;background:#111;color:#eee;border:1px solid #666;border-radius:3px;font-size:11px;padding:1px 4px";
+            let finished = false; // 要素を差し替えると blur がもう一度来るので1回だけ処理する
+            const finish = (save) => {
+                if (finished) return;
+                finished = true;
+                if (save) {
+                    b.name = input.value.trim();
+                    changed();
+                }
+                input.replaceWith(makeName(b));
+            };
+            input.addEventListener("keydown", (e) => {
+                e.stopPropagation();
+                if (e.isComposing || e.keyCode === 229) return; // 日本語変換の確定・取消は素通し
+                if (e.key === "Enter") finish(true);
+                else if (e.key === "Escape") finish(false);
+            });
+            input.addEventListener("blur", () => finish(true));
+            view.replaceWith(input);
+            input.focus();
+            input.select();
+        });
+        return view;
+    }
+
     function makeCard(b) {
         const card = document.createElement("div");
         card.dataset.id = b.id;
@@ -522,7 +566,7 @@ function setupNode(node) {
         const up = mkBtn("↑", "上へ", () => moveBlock(b, -1));
         const down = mkBtn("↓", "下へ", () => moveBlock(b, 1));
         const del = mkBtn("✕", "ブロックを削除", () => deleteBlock(b));
-        head.append(onBox, badge, sepSel, sp, ja2en, en2ja, undo, up, down, del);
+        head.append(onBox, badge, makeName(b), sepSel, sp, ja2en, en2ja, undo, up, down, del);
 
         const field = boundField(b, state.view);
         const ta = document.createElement("textarea");
